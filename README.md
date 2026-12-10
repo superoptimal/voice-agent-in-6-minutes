@@ -70,6 +70,19 @@ lk agent debugger stop
 
 Use headphones. Without headphones, the microphone hears the video. Jamie answers each time you speak. After a video opens, each request needs the name "Jamie".
 
+## What you can say
+
+| Say | Jamie's tool | What it does |
+|---|---|---|
+| "Jamie, pull up that video of the gorilla." | `pull_up` | Finds the video and plays it in your browser |
+| "Jamie, pause the video." | `pause_video` | Pauses the video |
+| "Jamie, play it again." | `play_video` | Plays the video again |
+| "Jamie, put that down." or "Jamie, turn it off." | `close_video` | Closes the tab of the video |
+
+Pause, play and close work on a Mac with Google Chrome as the default browser. The first time, macOS asks if your terminal can control Google Chrome. Click Allow.
+
+For a true pause, turn on this setting in Chrome: View > Developer > Allow JavaScript from Apple Events. With the setting off, Jamie shows a "paused" page, and "play" loads the video again at the same time.
+
 Jamie remembers the videos he found in `.jamie_memory.json`, so a repeat request opens the video with no search.
 
 If you have no microphone, use `lk agent console --text`. To save the audio and a session report, use `lk agent console --record`.
@@ -94,14 +107,14 @@ Each phrase gave the same top result in 3 searches on Dec 9, 2026. Search result
 | Ears | Turn speech into text | AssemblyAI STT 3.7 Realtime Agent | A streaming model made for voice agents |
 | Ears | Know when you are done | LiveKit turn detector | It listens to the voice, not only to the silence |
 | Brain | Decide what to say or do | Gemma 4 31B | The fastest of 3 models in our test: 0.2 s to the first word, 10 of 10 tool calls correct |
-| Mouth | Speak the reply | Fish Audio S2.1 Pro, voice "Adrian" | A natural, casual voice |
-| Hands | Do real work | `pull_up` in `src/agent.py` | It searches YouTube with yt-dlp and opens your browser |
+| Mouth | Speak the reply | Fish Audio S2.1 Pro, voice "Jordan", expressive mode | A lively voice. The brain adds emotion marks to each reply |
+| Hands | Do real work | 4 tools in `src/agent.py` | They search YouTube with yt-dlp, open your browser and control the video |
 
 LiveKit Inference runs all the models, so you need no other API keys. The free LiveKit plan includes a small amount of model credit each month.
 
 ## Change Jamie
 
-All the code is in `src/agent.py`.
+The agent is in `src/agent.py`. The control of Chrome is in `src/chrome.py`.
 
 - To change the personality, edit `INSTRUCTIONS`.
 - To add a tool, add a method with the `@function_tool` decorator.

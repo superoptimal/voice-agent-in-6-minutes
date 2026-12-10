@@ -159,3 +159,39 @@ async def test_each_turn_needs_the_name_after_a_video_opens(monkeypatch, browser
     await jamie.on_user_turn_completed(None, turn("OK Jamie, stop"))
     with pytest.raises(agent.StopResponse):
         await jamie.on_user_turn_completed(None, turn("what was that"))
+
+
+class Spoken:
+    """A RunContext with a session that records what Jamie says."""
+
+    def __init__(self):
+        self.lines = []
+        self.session = SimpleNamespace(say=self.lines.append)
+
+
+async def test_pause_play_and_close_control_the_video(monkeypatch, browser):
+    calls = []
+    monkeypatch.setattr(agent, "chrome", lambda *a: calls.append(a) or "ok")
+    jamie, ctx = agent.Jamie(), Spoken()
+    assert await jamie.pause_video(ctx) == "No video is open."
+    await open_a_video(monkeypatch, jamie)
+    # Each action returns no result, and Jamie says one short line.
+    assert await jamie.pause_video(ctx) is None
+    assert await jamie.play_video(ctx) is None
+    assert await jamie.close_video(ctx) is None
+    assert [c[:2] for c in calls] == [
+        ("pause", "abc"),
+        ("play", "abc"),
+        ("close", "abc"),
+    ]
+    assert len(ctx.lines) == 3
+    # After the video closes, Jamie answers turns without his name again.
+    await jamie.on_user_turn_completed(None, turn("what was that"))
+
+
+async def test_a_chrome_problem_goes_to_the_brain(monkeypatch, browser):
+    monkeypatch.setattr(agent, "chrome", lambda *a: "Chrome did not answer.")
+    jamie, ctx = agent.Jamie(), Spoken()
+    await open_a_video(monkeypatch, jamie)
+    assert await jamie.pause_video(ctx) == "Chrome did not answer."
+    assert ctx.lines == []

@@ -3,11 +3,12 @@
 Ears:  speech to text + turn detector  (LiveKit Inference)
 Brain: a language model                (LiveKit Inference)
 Mouth: text to speech                  (LiveKit Inference)
-Hands: the pull_up tool below
+Hands: the tools below: pull_up, pause_video, play_video, close_video
 """
 
 import asyncio
 import json
+import random
 import re
 import time
 import webbrowser
@@ -29,16 +30,27 @@ from livekit.agents import (
 )
 from yt_dlp import YoutubeDL
 
+from chrome import chrome
+
 load_dotenv(".env.local")
 
 INSTRUCTIONS = """\
-You are Jamie, a podcast producer. You sit next to the host with a laptop.
-You listen and wait. You answer each time the host speaks to you.
-When the host wants to see something, call pull_up one time.
+You are Jamie, the producer of a podcast. You sit next to the host with a laptop.
+You are fun, quick and a little cheeky. You love a good clip. Show real energy.
+You answer each time the host speaks to you. Each reply is one short sentence.
+
+Your tools control the screen. Call a tool first, then speak.
+- The host wants to see something: call pull_up one time, with 2 to 5 keywords.
+  Then say the title in five words or less, with some fun.
+  The video plays immediately, so be quick.
+- "Pause", "stop the video", "hold on": call pause_video.
+- "Play", "continue", "go on": call play_video.
+- "Put that down", "turn it off", "close it", "get rid of it": call close_video.
 If the host did not name a topic, ask what to pull up.
-Use 2 to 5 keywords for the search, not the full sentence.
-Then say the title of the video in five words or less.
-Keep every reply to one or two short, casual sentences.
+
+Clips the host likes: gorilla vs goose, hippo chases boat, ultimate dog tease.
+If the host asks for "the gorilla video", search for "gorilla vs goose".
+
 You speak through text to speech: plain words only, no lists, no symbols.
 """
 
@@ -77,6 +89,10 @@ class Jamie(Agent):
         )
         self._opened_at = float("-inf")
         self._video_open = False
+        # The video on the screen: its id, and where the playback is.
+        self._video_id = ""
+        self._position = 0.0
+        self._playing_since: float | None = None
 
     @function_tool
     async def pull_up(self, context: RunContext, query: str):
@@ -100,8 +116,47 @@ class Jamie(Agent):
             video = {"title": query, "url": url}
         # Open the video immediately. Jamie says the title while it loads.
         self._video_open = True
+        self._video_id = video["url"].partition("v=")[2] or "youtube.com/results"
+        self._position, self._playing_since = 0.0, time.monotonic()
         await asyncio.to_thread(webbrowser.open, video["url"])
         return f"Opening: {video['title']}"
+
+    async def _remote(self, context: RunContext, action: str, lines: list[str]):
+        """Send one action to the video, then say one short line. No second model call."""
+        if not self._video_open:
+            return "No video is open."
+        result = await asyncio.to_thread(
+            chrome, action, self._video_id, int(self._position)
+        )
+        if result not in ("ok", "no tab"):
+            return result  # The brain tells the host about the problem.
+        context.session.say(random.choice(lines))
+        return None  # No result for the brain, so Jamie's line comes immediately.
+
+    @function_tool
+    async def pause_video(self, context: RunContext):
+        """Pause the video on the screen."""
+        if self._playing_since is not None:
+            self._position += time.monotonic() - self._playing_since
+            self._playing_since = None
+        return await self._remote(context, "pause", ["Frozen!", "Paused. Nobody move!"])
+
+    @function_tool
+    async def play_video(self, context: RunContext):
+        """Play the paused video again."""
+        self._playing_since = self._playing_since or time.monotonic()
+        return await self._remote(
+            context, "play", ["And we're back!", "Rolling again!"]
+        )
+
+    @function_tool
+    async def close_video(self, context: RunContext):
+        """Close the video. Use it for "put that down", "turn it off", "close it"."""
+        result = await self._remote(
+            context, "close", ["Poof, gone!", "Screen's clear!"]
+        )
+        self._video_open = False
+        return result
 
     async def on_user_turn_completed(self, turn_ctx, new_message) -> None:
         # Before a video opens, Jamie answers each turn.
@@ -122,12 +177,14 @@ async def jamie(ctx: JobContext):
     session = AgentSession(
         # Ears: speech to text.
         stt=inference.STT(model="assemblyai/assemblyai-stt-3-7-realtime-agent"),
-        # Mouth: text to speech. The voice is "Adrian", a casual American male.
+        # Mouth: text to speech. The voice is "Jordan", a lively male voice.
         tts=inference.TTS(
-            model="fishaudio/s2.1-pro", voice="bf322df2096a46f18c579d0baa36f41d"
+            model="fishaudio/s2.1-pro", voice="79d0bd3e4e5444b18f7b6d89b5927bf1"
         ),
+        # Mouth: the brain adds emotion marks to the reply, such as excitement or a laugh.
+        expressive=True,
         # Ears: tell the speech to text model which name to expect.
-        stt_context_options={"keyterms": ["Jamie", "pull that up"]},
+        stt_context_options={"keyterms": ["Jamie", "pull that up", "pause"]},
         # Ears: the turn detector decides when the host is done.
         # Jamie waits 0.5 seconds after your last word, then he answers.
         turn_handling=TurnHandlingOptions(
