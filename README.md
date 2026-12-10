@@ -18,7 +18,13 @@ A Terminal window opens, and Jamie says "Jamie here." Then say: "Jamie, pull tha
 
 Do these steps after you clone the project. Do not run `lk agent console` yourself, because it needs a real terminal and a microphone.
 
-1. On macOS, run this command in the project folder:
+1. On macOS, make sure that `uv` and `lk` are installed. If one is missing, the script installs it with [Homebrew](https://brew.sh). If Homebrew is also missing, tell the user to install it first.
+
+   ```bash
+   command -v uv lk brew
+   ```
+
+2. Run this command in the project folder:
 
    ```bash
    open jamie.command
@@ -26,9 +32,13 @@ Do these steps after you clone the project. Do not run `lk agent console` yourse
 
    It opens a Terminal window. The script installs the tools and the packages, signs in to LiveKit if necessary, and starts Jamie.
 
-2. Tell the user to look at the new Terminal window, to wait for "Jamie here.", and to say: "Jamie, pull that up: gorilla versus goose."
+3. Tell the user to look at the new Terminal window. You cannot see that window, so the user must tell you if it shows an error. On the first run, the user must do these things:
+   - Sign in to LiveKit Cloud in the browser page that opens. A free account is enough.
+   - Click Allow when macOS asks for the microphone, and when it asks to control Google Chrome.
 
-On Linux or Windows, do the steps in "Run it yourself" up to `uv sync`, then tell the user to run `lk agent console`.
+4. Tell the user to wait for "Jamie here.", and then to say: "Jamie, pull that up: gorilla versus goose."
+
+On Linux or Windows, install [uv](https://docs.astral.sh/uv/getting-started/installation/) and the [LiveKit CLI](https://docs.livekit.io/home/cli/), and run `uv sync` in the project folder. Then tell the user to run `lk cloud auth` and `lk agent console`.
 
 To test Jamie with text and no microphone, use the debugger:
 
@@ -40,7 +50,7 @@ lk agent debugger stop
 
 ## Run it yourself
 
-1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and the LiveKit CLI:
+1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and the LiveKit CLI. On a Mac with [Homebrew](https://brew.sh):
 
    ```bash
    brew install uv livekit-cli
