@@ -12,6 +12,32 @@ Paste this line into Claude Code or another coding agent:
 Clone https://github.com/superoptimal/voice-agent-in-6-minutes and follow its README to run the agent.
 ```
 
+A Terminal window opens, and Jamie says "Jamie here." Then say: "Jamie, pull that up: gorilla versus goose."
+
+## For coding agents
+
+Do these steps after you clone the project. Do not run `lk agent console` yourself, because it needs a real terminal and a microphone.
+
+1. On macOS, run this command in the project folder:
+
+   ```bash
+   open jamie.command
+   ```
+
+   It opens a Terminal window. The script installs the tools and the packages, signs in to LiveKit if necessary, and starts Jamie.
+
+2. Tell the user to look at the new Terminal window, to wait for "Jamie here.", and to say: "Jamie, pull that up: gorilla versus goose."
+
+On Linux or Windows, do the steps in "Run it yourself" up to `uv sync`, then tell the user to run `lk agent console`.
+
+To test Jamie with text and no microphone, use the debugger:
+
+```bash
+lk agent debugger start
+lk agent debugger say "Jamie, pull that up: gorilla versus goose."
+lk agent debugger stop
+```
+
 ## Run it yourself
 
 1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and the LiveKit CLI:
@@ -40,19 +66,13 @@ Clone https://github.com/superoptimal/voice-agent-in-6-minutes and follow its RE
    lk agent console
    ```
 
-5. Say in one breath: "Jamie, pull that up: gorilla versus goose."
+5. Wait for "Jamie here." Then say: "Jamie, pull that up: gorilla versus goose."
 
-Use headphones. Without headphones, the microphone hears the video. For 60 seconds after a video opens, Jamie ignores what the microphone hears until you say "Jamie" again.
+Use headphones. Without headphones, the microphone hears the video. Jamie answers each time you speak. After a video opens, each request needs the name "Jamie".
+
+Jamie remembers the videos he found in `.jamie_memory.json`, so a repeat request opens the video with no search.
 
 If you have no microphone, use `lk agent console --text`. To save the audio and a session report, use `lk agent console --record`.
-
-If a coding agent runs Jamie for you, it must use the debugger, because the console needs a real terminal:
-
-```bash
-lk agent debugger start
-lk agent debugger say "Jamie, pull that up: gorilla versus goose."
-lk agent debugger stop
-```
 
 ## Videos to try
 

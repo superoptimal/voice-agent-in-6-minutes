@@ -32,11 +32,12 @@ def fake_youtube(monkeypatch, entries):
 
 
 class FakeContext:
-    """A RunContext where the test decides when Jamie stops speaking."""
+    """A stand-in for RunContext. pull_up does not read it."""
 
-    def __init__(self):
-        self.done_speaking = asyncio.Event()
-        self.speech_handle = SimpleNamespace(wait_for_playout=self.done_speaking.wait)
+
+@pytest.fixture(autouse=True)
+def empty_memory(monkeypatch, tmp_path):
+    monkeypatch.setattr(agent, "MEMORY", tmp_path / "memory.json")
 
 
 @pytest.fixture
@@ -84,24 +85,27 @@ def test_search_raises_when_no_entry_is_usable(monkeypatch):
         agent.search_youtube(QUERY)
 
 
-async def test_pull_up_opens_the_video_once_after_jamie_speaks(monkeypatch, browser):
+async def test_pull_up_opens_the_video_immediately_and_only_once(monkeypatch, browser):
     fake_youtube(monkeypatch, [{"id": "abc", "title": "Mantis Shrimp | Nat Geo"}])
-    jamie, ctx = agent.Jamie(), FakeContext()
-    assert await jamie.pull_up(ctx, QUERY) == "Opening: Mantis Shrimp"
-    await asyncio.sleep(0.05)
-    browser.assert_not_called()  # Jamie still speaks.
-    # A second call while the first video waits opens nothing more.
-    assert "already" in await jamie.pull_up(FakeContext(), "other")
-    ctx.done_speaking.set()
-    await jamie._opener
+    jamie = agent.Jamie()
+    assert await jamie.pull_up(FakeContext(), QUERY) == "Opening: Mantis Shrimp"
     browser.assert_called_once_with("https://www.youtube.com/watch?v=abc")
+    # A second call in the same moment opens nothing more.
+    assert "already" in await jamie.pull_up(FakeContext(), "other")
+    browser.assert_called_once()
+
+
+def test_search_remembers_a_video(monkeypatch):
+    fake_youtube(monkeypatch, [{"id": "abc", "title": "Gorilla vs. Goose"}])
+    first = agent.search_youtube("gorilla versus goose")
+    fake_youtube(monkeypatch, [])  # A new search finds nothing.
+    assert agent.search_youtube("Gorilla vs. Goose!") == first
 
 
 @pytest.mark.parametrize("query", ["", "   "])
 async def test_pull_up_with_empty_query_opens_nothing(browser, query):
     jamie = agent.Jamie()
     assert "Ask the host" in await jamie.pull_up(FakeContext(), query)
-    assert jamie._opener is None
     browser.assert_not_called()
 
 
@@ -126,10 +130,8 @@ async def test_pull_up_falls_back_to_the_results_page(monkeypatch, browser, prob
             lambda aw, timeout: real_wait_for(aw, timeout=min(timeout, 0.1)),
         )
     try:
-        jamie, ctx = agent.Jamie(), FakeContext()
-        assert await jamie.pull_up(ctx, QUERY) == f"Opening: {QUERY}"
-        ctx.done_speaking.set()
-        await jamie._opener
+        jamie = agent.Jamie()
+        assert await jamie.pull_up(FakeContext(), QUERY) == f"Opening: {QUERY}"
         browser.assert_called_once_with(RESULTS_URL)
     finally:
         release.set()  # Let the slow search thread end.
@@ -137,14 +139,11 @@ async def test_pull_up_falls_back_to_the_results_page(monkeypatch, browser, prob
 
 async def open_a_video(monkeypatch, jamie):
     fake_youtube(monkeypatch, [{"id": "abc", "title": "Mantis Shrimp"}])
-    ctx = FakeContext()
-    ctx.done_speaking.set()
-    await jamie.pull_up(ctx, QUERY)
-    await jamie._opener
+    await jamie.pull_up(FakeContext(), QUERY)
 
 
-async def test_turns_pass_before_any_video():
-    await agent.Jamie().on_user_turn_completed(None, turn("what is up"))
+async def test_jamie_answers_each_turn_before_a_video():
+    await agent.Jamie().on_user_turn_completed(None, turn("can you hear me"))
 
 
 async def test_turns_without_jamie_stop_while_a_video_plays(monkeypatch, browser):
@@ -154,8 +153,9 @@ async def test_turns_without_jamie_stop_while_a_video_plays(monkeypatch, browser
         await jamie.on_user_turn_completed(None, turn("and then the shrimp hits"))
 
 
-async def test_saying_jamie_ends_the_quiet_window(monkeypatch, browser):
+async def test_each_turn_needs_the_name_after_a_video_opens(monkeypatch, browser):
     jamie = agent.Jamie()
     await open_a_video(monkeypatch, jamie)
     await jamie.on_user_turn_completed(None, turn("OK Jamie, stop"))
-    await jamie.on_user_turn_completed(None, turn("what was that"))
+    with pytest.raises(agent.StopResponse):
+        await jamie.on_user_turn_completed(None, turn("what was that"))
