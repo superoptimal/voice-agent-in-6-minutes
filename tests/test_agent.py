@@ -130,6 +130,17 @@ def test_search_remembers_a_video(monkeypatch):
     assert agent.search_youtube("Gorilla vs. Goose!") == first
 
 
+@pytest.mark.parametrize("broken", ["{", "[]", '{"key": '])
+def test_a_broken_memory_file_does_not_stop_the_search(monkeypatch, broken):
+    agent.MEMORY.write_text(broken)
+    fake_youtube(monkeypatch, [{"id": "abc", "title": "Gorilla vs. Goose"}])
+    video = agent.search_youtube("gorilla versus goose")
+    assert video["url"] == "https://www.youtube.com/watch?v=abc"
+    # The search writes a good file again, and leaves no temporary file.
+    assert agent.read_memory() == {"gorilla vs goose": video}
+    assert not agent.MEMORY.with_suffix(".tmp").exists()
+
+
 @pytest.mark.parametrize("query", ["", "   "])
 async def test_pull_up_with_empty_query_opens_nothing(browser, query):
     jamie = agent.Jamie()
@@ -237,6 +248,39 @@ async def test_a_chrome_problem_goes_to_the_brain(monkeypatch, browser):
     with pytest.raises(agent.ToolError, match="Chrome did not answer"):
         await jamie.control_video(ctx, "pause")
     assert ctx.lines == []
+
+
+async def test_a_failed_action_keeps_the_playback_position(monkeypatch, browser):
+    jamie, ctx = agent.Jamie(), FakeContext()
+    await open_a_video(monkeypatch, jamie)
+    monkeypatch.setattr(agent, "chrome", lambda *a: "ok")
+    await jamie.control_video(ctx, "jump", 60)
+    before = (jamie._position, jamie._playing_since)
+    monkeypatch.setattr(agent, "chrome", lambda *a: "Chrome did not answer.")
+    for action, amount in [("pause", 0), ("skip", 30), ("restart", 0), ("close", 0)]:
+        with pytest.raises(agent.ToolError):
+            await jamie.control_video(ctx, action, amount)
+    assert (jamie._position, jamie._playing_since) == before
+    assert jamie._video_open  # The close failed, so the video is still open.
+
+
+async def test_no_video_changes_no_position():
+    jamie = agent.Jamie()
+    assert await jamie.control_video(FakeContext(), "jump", 60) == "No video is open."
+    assert (jamie._position, jamie._playing_since) == (0.0, None)
+
+
+async def test_pause_then_play_keeps_the_position(monkeypatch, browser):
+    jamie, ctx = agent.Jamie(), FakeContext()
+    await open_a_video(monkeypatch, jamie)
+    calls = []
+    monkeypatch.setattr(agent, "chrome", lambda *a: calls.append(a) or "ok")
+    await jamie.control_video(ctx, "jump", 60)
+    await jamie.control_video(ctx, "pause")
+    assert jamie._playing_since is None and 60 <= jamie._position < 61
+    await jamie.control_video(ctx, "play")
+    assert jamie._playing_since is not None
+    assert [c[2] for c in calls] == [60, 60, 60]  # The fallback time for each.
 
 
 def test_chrome_builds_the_command_for_each_action(monkeypatch):

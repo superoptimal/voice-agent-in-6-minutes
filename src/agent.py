@@ -8,6 +8,7 @@ Hands: the tools below: pull_up, control_video, comment
 
 import asyncio
 import json
+import os
 import random
 import re
 import time
@@ -89,11 +90,27 @@ LINES = {
 MEMORY = Path(__file__).parent.parent / ".jamie_memory.json"
 
 
+def read_memory() -> dict:
+    """Return the videos Jamie found before. A missing or broken file is empty."""
+    try:
+        found = json.loads(MEMORY.read_text())
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def write_memory(found: dict) -> None:
+    """Save the videos. Write a new file, then swap it in, so a stop never breaks it."""
+    temp = MEMORY.with_suffix(".tmp")
+    temp.write_text(json.dumps(found, indent=1))
+    os.replace(temp, MEMORY)
+
+
 def search_youtube(query: str) -> dict:
     """Return the top YouTube video for a search phrase. Needs no API key."""
     key = re.sub(r"\bversus\b", "vs", query.lower())
     key = " ".join(re.findall(r"\w+", key))
-    found = json.loads(MEMORY.read_text()) if MEMORY.exists() else {}
+    found = read_memory()
     if key in found:
         return found[key]
     options = {"quiet": True, "extract_flat": True, "socket_timeout": 3}
@@ -106,7 +123,7 @@ def search_youtube(query: str) -> dict:
     title = re.split(r"\s\|\s|\s#", top.get("title") or query)[0]
     title = re.sub(r"[^\w\s.,'?!&-]", "", title).strip() or query
     video = {"title": title, "url": f"https://www.youtube.com/watch?v={top['id']}"}
-    MEMORY.write_text(json.dumps({**found, key: video}, indent=1))
+    write_memory({**found, key: video})
     return video
 
 
@@ -170,13 +187,18 @@ class Jamie(Agent):
             return self._position
         return self._position + time.monotonic() - self._playing_since
 
-    async def _send(self, context: RunContext, action: str, amount=0.0, text=""):
-        """Send one action to the video, then say one short line. No second model call."""
+    async def _send(
+        self, context: RunContext, action: str, amount=0.0, text="", at=None
+    ):
+        """Send one action to the video, then say one short line. No second model call.
+
+        `at` is the position after the action, for the fallback. None: no change.
+        """
         if not self._video_open:
             return "No video is open."
-        at = int(self._position)
+        seconds = int(self._position if at is None else at)
         result = await asyncio.to_thread(
-            chrome, action, self._video_id, at, amount, text
+            chrome, action, self._video_id, seconds, amount, text
         )
         if result != "ok":
             raise ToolError(result)  # The brain tells the host about the problem.
@@ -203,14 +225,17 @@ class Jamie(Agent):
             amount = 5
         if action == "speed":
             amount = min(2, max(0.25, amount or 1))
+        # Where the playback will be after the action. Keep it only if the action works.
         now = self._now()
-        if action == "pause":
-            self._position, self._playing_since = now, None
-        elif action in ("play", "skip", "jump", "restart"):
-            places = {"play": now, "skip": now + amount, "jump": amount, "restart": 0}
-            self._position = max(0.0, places[action])
-            self._playing_since = time.monotonic()
-        result = await self._send(context, action, amount)
+        places = {"pause": now, "play": now, "skip": now + amount, "jump": amount}
+        places["restart"] = 0
+        at = max(0.0, places[action]) if action in places else None
+        result = await self._send(context, action, amount, at=at)
+        if result is not None:  # No video is open, so nothing changed.
+            return result
+        if at is not None:
+            self._position = at
+            self._playing_since = None if action == "pause" else time.monotonic()
         if action == "close":
             self._video_open = False
         return result
