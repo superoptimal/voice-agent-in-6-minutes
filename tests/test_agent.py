@@ -32,7 +32,23 @@ def fake_youtube(monkeypatch, entries):
 
 
 class FakeContext:
-    """A stand-in for RunContext. pull_up does not read it."""
+    """A stand-in for RunContext. It records what Jamie says.
+
+    end_speech() does what the session does when Jamie stops speaking.
+    """
+
+    def __init__(self):
+        self.lines = []
+        self.session = SimpleNamespace(say=self.lines.append)
+        self.callbacks = []
+        self.speech_handle = SimpleNamespace(add_done_callback=self.callbacks.append)
+
+    async def end_speech(self, jamie):
+        for callback in self.callbacks:
+            callback(self.speech_handle)
+        self.callbacks.clear()
+        if jamie._opening:
+            await jamie._opening
 
 
 @pytest.fixture(autouse=True)
@@ -42,8 +58,8 @@ def empty_memory(monkeypatch, tmp_path):
 
 @pytest.fixture
 def browser(monkeypatch):
-    opener = MagicMock()
-    monkeypatch.setattr(agent.webbrowser, "open", opener)
+    opener = MagicMock(return_value=True)
+    monkeypatch.setattr(agent.webbrowser, "get", lambda: SimpleNamespace(open=opener))
     return opener
 
 
@@ -85,14 +101,26 @@ def test_search_raises_when_no_entry_is_usable(monkeypatch):
         agent.search_youtube(QUERY)
 
 
-async def test_pull_up_opens_the_video_immediately_and_only_once(monkeypatch, browser):
+async def test_pull_up_opens_the_video_after_jamie_speaks(monkeypatch, browser):
     fake_youtube(monkeypatch, [{"id": "abc", "title": "Mantis Shrimp | Nat Geo"}])
-    jamie = agent.Jamie()
-    assert await jamie.pull_up(FakeContext(), QUERY) == "Opening: Mantis Shrimp"
-    browser.assert_called_once_with("https://www.youtube.com/watch?v=abc")
+    jamie, ctx = agent.Jamie(), FakeContext()
+    assert "Found: Mantis Shrimp." in await jamie.pull_up(ctx, QUERY)
+    browser.assert_not_called()  # Jamie speaks first.
     # A second call in the same moment opens nothing more.
     assert "already" in await jamie.pull_up(FakeContext(), "other")
-    browser.assert_called_once()
+    await ctx.end_speech(jamie)
+    browser.assert_called_once_with("https://www.youtube.com/watch?v=abc")
+
+
+async def test_jamie_tells_the_host_if_the_video_does_not_open(monkeypatch, browser):
+    fake_youtube(monkeypatch, [{"id": "abc", "title": "Mantis Shrimp"}])
+    browser.return_value = False
+    jamie, ctx = agent.Jamie(), FakeContext()
+    await jamie.pull_up(ctx, QUERY)
+    await ctx.end_speech(jamie)
+    assert "did not open" in ctx.lines[0]
+    # No video is open, so Jamie answers turns without his name.
+    await jamie.on_user_turn_completed(None, turn("what happened"))
 
 
 def test_search_remembers_a_video(monkeypatch):
@@ -130,8 +158,9 @@ async def test_pull_up_falls_back_to_the_results_page(monkeypatch, browser, prob
             lambda aw, timeout: real_wait_for(aw, timeout=min(timeout, 0.1)),
         )
     try:
-        jamie = agent.Jamie()
-        assert await jamie.pull_up(FakeContext(), QUERY) == f"Opening: {QUERY}"
+        jamie, ctx = agent.Jamie(), FakeContext()
+        assert f"Found: {QUERY}." in await jamie.pull_up(ctx, QUERY)
+        await ctx.end_speech(jamie)
         browser.assert_called_once_with(RESULTS_URL)
     finally:
         release.set()  # Let the slow search thread end.
@@ -139,7 +168,9 @@ async def test_pull_up_falls_back_to_the_results_page(monkeypatch, browser, prob
 
 async def open_a_video(monkeypatch, jamie):
     fake_youtube(monkeypatch, [{"id": "abc", "title": "Mantis Shrimp"}])
-    await jamie.pull_up(FakeContext(), QUERY)
+    ctx = FakeContext()
+    await jamie.pull_up(ctx, QUERY)
+    await ctx.end_speech(jamie)
 
 
 async def test_jamie_answers_each_turn_before_a_video():
@@ -161,37 +192,69 @@ async def test_each_turn_needs_the_name_after_a_video_opens(monkeypatch, browser
         await jamie.on_user_turn_completed(None, turn("what was that"))
 
 
-class Spoken:
-    """A RunContext with a session that records what Jamie says."""
-
-    def __init__(self):
-        self.lines = []
-        self.session = SimpleNamespace(say=self.lines.append)
-
-
-async def test_pause_play_and_close_control_the_video(monkeypatch, browser):
+async def test_control_video_sends_each_action_to_chrome(monkeypatch, browser):
     calls = []
     monkeypatch.setattr(agent, "chrome", lambda *a: calls.append(a) or "ok")
-    jamie, ctx = agent.Jamie(), Spoken()
-    assert await jamie.pause_video(ctx) == "No video is open."
+    jamie, ctx = agent.Jamie(), FakeContext()
+    assert await jamie.control_video(ctx, "pause") == "No video is open."
     await open_a_video(monkeypatch, jamie)
     # Each action returns no result, and Jamie says one short line.
-    assert await jamie.pause_video(ctx) is None
-    assert await jamie.play_video(ctx) is None
-    assert await jamie.close_video(ctx) is None
-    assert [c[:2] for c in calls] == [
-        ("pause", "abc"),
-        ("play", "abc"),
-        ("close", "abc"),
+    assert await jamie.control_video(ctx, "pause") is None
+    assert await jamie.control_video(ctx, "play") is None
+    assert await jamie.control_video(ctx, "skip") is None  # 5 seconds by default.
+    assert await jamie.control_video(ctx, "skip", -10) is None
+    assert await jamie.control_video(ctx, "jump", 60) is None
+    assert await jamie.control_video(ctx, "volume", 50) is None
+    assert await jamie.comment(ctx, "What a goose!") is None
+    assert await jamie.control_video(ctx, "close") is None
+    assert [(c[0], c[3]) for c in calls] == [
+        ("pause", 0),
+        ("play", 0),
+        ("skip", 5),
+        ("skip", -10),
+        ("jump", 60),
+        ("volume", 50),
+        ("comment", 0.0),
+        ("close", 0),
     ]
-    assert len(ctx.lines) == 3
+    assert all(c[1] == "abc" for c in calls)
+    assert calls[4][2] == 60  # The position after the jump, for the fallback.
+    assert calls[6][4] == "What a goose!"
+    assert len(ctx.lines) == 8
+    assert ctx.lines[3] in agent.LINES["back"]
     # After the video closes, Jamie answers turns without his name again.
     await jamie.on_user_turn_completed(None, turn("what was that"))
 
 
+def test_each_action_has_a_line():
+    assert set(agent.Action.__args__) | {"back", "comment"} == set(agent.LINES)
+
+
 async def test_a_chrome_problem_goes_to_the_brain(monkeypatch, browser):
     monkeypatch.setattr(agent, "chrome", lambda *a: "Chrome did not answer.")
-    jamie, ctx = agent.Jamie(), Spoken()
+    jamie, ctx = agent.Jamie(), FakeContext()
     await open_a_video(monkeypatch, jamie)
-    assert await jamie.pause_video(ctx) == "Chrome did not answer."
+    with pytest.raises(agent.ToolError, match="Chrome did not answer"):
+        await jamie.control_video(ctx, "pause")
     assert ctx.lines == []
+
+
+def test_chrome_builds_the_command_for_each_action(monkeypatch):
+    import chrome
+
+    runs = []
+
+    def run(command, **options):
+        runs.append(command)
+        return SimpleNamespace(stdout="blocked\n", stderr="")
+
+    monkeypatch.setattr(chrome.sys, "platform", "darwin")
+    monkeypatch.setattr(chrome.subprocess, "run", run)
+    for action in (*agent.Action.__args__, "comment"):
+        result = chrome.chrome(action, "abc", 7, 5, 'say "hi"')
+        assert "Allow JavaScript" in result
+    js = {command[3]: command[5] for command in runs}
+    assert js["skip"] == "document.querySelector('video').currentTime += 5"
+    assert '"say \\"hi\\""' in js["comment"]
+    fallback = {command[3]: command[6] for command in runs}
+    assert fallback["skip"].endswith("watch?v=abc&t=7s") and fallback["mute"] == ""

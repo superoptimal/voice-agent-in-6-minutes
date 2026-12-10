@@ -18,7 +18,7 @@ osascript -e 'tell application "Google Chrome" to count windows' >/dev/null 2>&1
 clear
 echo "Jamie starts. Wait for \"Jamie here.\", then say:"
 echo "  Jamie, pull that up: gorilla versus goose."
-echo "Then try: Jamie, pause the video. Jamie, put that down."
+echo "Then try: Jamie, pause the video. Jamie, skip ahead. Jamie, put that down."
 echo "Use headphones. Stop with Ctrl + C."
 echo
 exec lk agent console

@@ -74,14 +74,25 @@ Use headphones. Without headphones, the microphone hears the video. Jamie answer
 
 | Say | Jamie's tool | What it does |
 |---|---|---|
-| "Jamie, pull up that video of the gorilla." | `pull_up` | Finds the video and plays it in your browser |
-| "Jamie, pause the video." | `pause_video` | Pauses the video |
-| "Jamie, play it again." | `play_video` | Plays the video again |
-| "Jamie, put that down." or "Jamie, turn it off." | `close_video` | Closes the tab of the video |
+| "Jamie, pull up that video of the gorilla." | `pull_up` | Finds the video. Jamie says the title, then the video plays in your browser |
+| "Jamie, pause the video." | `control_video` pause | Pauses the video |
+| "Jamie, keep going." | `control_video` play | Plays the video again |
+| "Jamie, skip ahead." or "Jamie, skip 30 seconds." | `control_video` skip | Skips 5 seconds, or the number you say |
+| "Jamie, go back a bit." | `control_video` skip | Goes back 5 seconds |
+| "Jamie, go to one minute." | `control_video` jump | Goes to that position |
+| "Jamie, start it again." | `control_video` restart | Plays the video from the start |
+| "Jamie, mute it." or "Jamie, half volume." | `control_video` mute, unmute, volume | Changes the sound |
+| "Jamie, double speed." | `control_video` speed | Changes the speed |
+| "Jamie, make it big." | `control_video` fullscreen | Shows the large view |
+| "Jamie, turn on subtitles." | `control_video` captions | Shows the captions |
+| "Jamie, type a comment: this goose has no fear." | `comment` | Types the comment. Jamie does not post it: you do |
+| "Jamie, put that down." or "Jamie, turn it off." | `control_video` close | Closes the tab of the video |
 
-Pause, play and close work on a Mac with Google Chrome as the default browser. The first time, macOS asks if your terminal can control Google Chrome. Click Allow.
+The video controls work on a Mac with Google Chrome as the default browser. The first time, macOS asks if your terminal can control Google Chrome. Click Allow.
 
-For a true pause, turn on this setting in Chrome: View > Developer > Allow JavaScript from Apple Events. With the setting off, Jamie shows a "paused" page, and "play" loads the video again at the same time.
+Turn on this setting in Chrome: View > Developer > Allow JavaScript from Apple Events. With the setting off, only these actions work: pause shows a "paused" page, play, skip, jump and restart load the video again at the correct time, and close closes the tab. For the comment, sign in to YouTube first.
+
+If an action fails, Jamie tells you the problem in one sentence.
 
 Jamie remembers the videos he found in `.jamie_memory.json`, so a repeat request opens the video with no search.
 
@@ -108,7 +119,7 @@ Each phrase gave the same top result in 3 searches on Dec 9, 2026. Search result
 | Ears | Know when you are done | LiveKit turn detector | It listens to the voice, not only to the silence |
 | Brain | Decide what to say or do | Gemma 4 31B | The fastest of 3 models in our test: 0.2 s to the first word, 10 of 10 tool calls correct |
 | Mouth | Speak the reply | Fish Audio S2.1 Pro, voice "Jordan", expressive mode | A lively voice. The brain adds emotion marks to each reply |
-| Hands | Do real work | 4 tools in `src/agent.py` | They search YouTube with yt-dlp, open your browser and control the video |
+| Hands | Do real work | 3 tools in `src/agent.py` | They search YouTube with yt-dlp, open your browser and control the video |
 
 LiveKit Inference runs all the models, so you need no other API keys. The free LiveKit plan includes a small amount of model credit each month.
 
@@ -118,6 +129,7 @@ The agent is in `src/agent.py`. The control of Chrome is in `src/chrome.py`.
 
 - To change the personality, edit `INSTRUCTIONS`.
 - To add a tool, add a method with the `@function_tool` decorator.
+- `src/timings.py` measures each stage of a turn (ears, brain, hands, mouth) in milliseconds and sends the times to the room on the text stream `jamie.timings`.
 - To change a model or the voice, change one line in `Jamie` or in `AgentSession`.
 
 To run the tests, use `uv run pytest`. They need no network and no LiveKit account.
